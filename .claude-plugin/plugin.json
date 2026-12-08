@@ -1,0 +1,9 @@
+{
+  "name": "scientific-style",
+  "version": "0.1.0",
+  "description": "Diagnose and revise English scientific prose with reader-expectation principles (Williams' Style; Gopen & Swan 1990) without changing numbers, citations, claims or hedges.",
+  "author": { "name": "frssp" },
+  "repository": "https://github.com/frssp/scientific-style",
+  "license": "MIT",
+  "keywords": ["writing", "scientific-writing", "materials-science", "editing"]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "scientific-style",
+  "owner": { "name": "frssp" },
+  "plugins": [
+    {
+      "name": "scientific-style",
+      "source": "./",
+      "description": "Scientific prose editing skill (Williams' Style; Gopen & Swan) with a preservation check for numbers, citations and hedges."
+    }
+  ]
+}
