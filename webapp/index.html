@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scientific Style 교정기</title>
+<meta name="claude:search" content="A writing tool for English scientific papers. Paste a paragraph to get a diagnosis by reader-expectation principles (Williams' Style, Gopen and Swan) and a revision with a before/after diff and a check that numbers, citations, formulas and hedges did not change. Upload or paste a whole paper to get inline annotations by principle without rewriting, like an editor's marked-up proof.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an editor's desk, calm and exact
+   IDEA a manuscript proof marked by a copy editor: the text in serif, marks in coloured pencil, notes in the margin
+   PICTURE the manuscript itself, with highlights and a margin of notes; a tally of marks by principle
+   COLOUR white paper, ink #15181d, sentence marks blue #2357d6, paragraph marks magenta #b0287a, concision amber #c98a00, rule marks grey
+   TYPE Source Serif 4 for the manuscript, Inter for the tool
+   LAYOUT laptop: input and result side by side (revise), document + sticky margin (annotate); phone: one column */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121417);--paper:light-dark(#ffffff,#181b1f);--ink:light-dark(#15181d,#e8eaee);--mute:light-dark(#5d6470,#9aa1ad);--line:light-dark(#dfe2e7,#2c3138);--soft:light-dark(#f4f5f7,#1e2227);--s:light-dark(#2357d6,#7ea2ff);--p:light-dark(#b0287a,#f07ac0);--c:light-dark(#a87300,#f0c04a);--g:light-dark(#6b7280,#a3a9b3);--ok:light-dark(#1d7a46,#5fd394);--bad:light-dark(#c0262d,#ff7b80);--warn:light-dark(#9a6400,#f0c04a)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 Inter,system-ui,-apple-system,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif;overflow-x:clip}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:14px max(3vw,16px);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+.top h1{font:600 20px/1.1 "Source Serif 4",Georgia,serif;margin:0;letter-spacing:-.01em}
+.top h1 small{font:400 13px Inter,sans-serif;color:var(--mute);margin-left:6px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;padding:3px;background:var(--soft)}
+.seg button{border:0;background:none;padding:8px 14px;border-radius:7px;min-height:38px;font-weight:500;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--paper);color:var(--ink);box-shadow:0 1px 2px #0002}
+.status{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--g)}
+.dot.on{background:var(--ok)}
+details.set{position:relative}
+details.set summary{list-style:none;border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer}
+details.set summary::-webkit-details-marker{display:none}
+.setbox{position:absolute;right:0;top:44px;width:min(360px,92vw);background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:16px;box-shadow:0 12px 32px #0003;display:grid;gap:12px;z-index:9}
+.setbox label{display:grid;gap:4px;font-size:13px;color:var(--mute)}
+.setbox .row{display:flex;gap:8px;align-items:center;color:var(--ink)}
+select,input[type=text],textarea{border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:8px 10px;font-size:15px}
+textarea{width:100%;resize:vertical;font:16px/1.6 "Source Serif 4",Georgia,serif}
+.btn{border:1px solid var(--ink);background:var(--ink);color:var(--bg);border-radius:9px;padding:10px 18px;font-weight:600;min-height:42px}
+.btn:disabled{opacity:.45;cursor:default}
+.ghost{border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:7px 12px;font-size:13px;min-height:34px}
+.ghost:hover,.btn:hover:not(:disabled){filter:brightness(1.08)}
+:focus-visible{outline:2px solid var(--s);outline-offset:2px}
+main{padding:20px max(3vw,16px) 60px;max-width:1440px;margin:0 auto}
+.hidden{display:none!important}
+.note{font-size:13px;color:var(--mute)}
+.err{color:var(--bad);font-size:14px}
+/* revise */
+.rv{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:28px;align-items:start}
+.rv .in{position:sticky;top:84px;display:grid;gap:10px}
+.rv .in textarea{min-height:42vh}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.card{border:1px solid var(--line);border-radius:14px;background:var(--paper);padding:18px 20px;margin-bottom:20px}
+.card h2{font:600 13px Inter,sans-serif;color:var(--mute);margin:0 0 6px}
+.point{font:italic 17px/1.5 "Source Serif 4",Georgia,serif;margin:0 0 14px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:6px 0 12px}
+.tabs button{border:0;background:none;padding:8px 12px;font-size:13px;color:var(--mute);border-bottom:2px solid transparent;min-height:36px}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--ink)}
+.prose{font:17px/1.7 "Source Serif 4",Georgia,serif}
+.prose del{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad);text-decoration-thickness:1px}
+.prose ins{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok);text-decoration:none;border-bottom:1px solid var(--ok)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+.two h3{font:600 12px Inter,sans-serif;color:var(--mute);margin:0 0 6px}
+.chip{display:inline-block;font:600 11.5px/1 Inter,sans-serif;padding:4px 6px;border-radius:5px;color:#fff;vertical-align:1px;white-space:nowrap}
+.fam-S{--k:var(--s)}.fam-P{--k:var(--p)}.fam-C{--k:var(--c)}.fam-G{--k:var(--g)}.fam-R{--k:var(--g)}
+.chip{background:var(--k)}
+ol.find{padding-left:20px;margin:8px 0}
+ol.find li{margin:6px 0}
+q{font-family:"Source Serif 4",Georgia,serif;font-style:italic;quotes:"“" "”"}
+.pres{border-radius:10px;padding:10px 14px;font-size:14px;margin:12px 0;border:1px solid var(--line)}
+.pres.ok{border-color:color-mix(in srgb,var(--ok) 50%,transparent);background:color-mix(in srgb,var(--ok) 7%,transparent)}
+.pres.bad{border-color:color-mix(in srgb,var(--bad) 50%,transparent);background:color-mix(in srgb,var(--bad) 7%,transparent)}
+.pres.rev{border-color:color-mix(in srgb,var(--warn) 50%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent)}
+.pres ul{margin:6px 0 0;padding-left:18px}
+.pres .h{color:var(--bad);font-weight:600}.pres .r{color:var(--warn);font-weight:600}
+.meta{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 24px;font-size:14px}
+.meta h4{font:600 12px Inter,sans-serif;color:var(--mute);margin:10px 0 2px}
+.meta ul{margin:0;padding-left:18px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:13px;width:100%}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{color:var(--mute);font-weight:600}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+summary{cursor:pointer;font-size:13px;color:var(--mute);margin-top:10px}
+.sample{font-size:12.5px;color:var(--mute);margin:0 0 10px}
+/* annotate */
+.an{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:32px;align-items:start}
+.doc{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:clamp(18px,4vw,48px)}
+.doc h3{font:600 19px/1.3 "Source Serif 4",Georgia,serif;margin:26px 0 8px}
+.doc h3:first-child{margin-top:0}
+.doc .para{position:relative;margin:0 0 18px}
+.doc .ptxt{font:17px/1.75 "Source Serif 4",Georgia,serif;margin:0}
+.doc .skip{font:14px/1.5 "Source Serif 4",Georgia,serif;color:var(--mute);margin:0 0 12px}
+.doc .pt{font-size:13px;color:var(--mute);margin:0 0 4px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.doc .pt i{font-family:"Source Serif 4",Georgia,serif}
+.doc .pt button{border:0;background:none;color:var(--s);font-size:12.5px;padding:2px 4px;margin-left:auto}
+mark{background:none;color:inherit;cursor:pointer;border-bottom:2px solid var(--k);background:color-mix(in srgb,var(--k) 11%,transparent);border-radius:2px}
+mark.sev-high{background:color-mix(in srgb,var(--k) 22%,transparent)}
+mark.sev-low{border-bottom-style:dotted;background:color-mix(in srgb,var(--k) 6%,transparent)}
+mark.on{outline:2px solid var(--k);outline-offset:1px}
+mark sup{font:600 10px Inter,sans-serif;color:var(--k);margin-left:1px}
+.side{position:sticky;top:84px;max-height:calc(100vh - 100px);display:flex;flex-direction:column;gap:12px}
+.tally{display:grid;gap:4px}
+.tally button{display:grid;grid-template-columns:38px minmax(0,1fr) 30px;gap:8px;align-items:center;border:0;background:none;padding:3px 4px;border-radius:6px;text-align:left;font-size:13px}
+.tally button[aria-pressed=false]{opacity:.35}
+.tally .tr{height:14px;background:var(--soft);border-radius:3px;overflow:hidden}
+.tally .tr span{display:block;height:100%;background:var(--k)}
+.tally .n{text-align:right;font-variant-numeric:tabular-nums;color:var(--mute)}
+.list{overflow:auto;display:grid;gap:8px;padding-right:4px}
+.ann{border:1px solid var(--line);border-left:3px solid var(--k);border-radius:8px;padding:9px 11px;font-size:13.5px;background:var(--paper);cursor:pointer}
+.ann.on{box-shadow:0 0 0 2px var(--k)}
+.ann .q{font:italic 14px/1.4 "Source Serif 4",Georgia,serif;color:var(--mute);margin:4px 0}
+.ann .hint{color:var(--mute);font-size:12.5px;margin-top:4px}
+.ann .lost{color:var(--warn);font-size:12px}
+details.inbox{border:1px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--paper)}
+details.inbox>summary{margin:0;font-size:14px;color:var(--ink);font-weight:500;min-height:28px;display:flex;align-items:center}
+.drop{border:1.5px dashed var(--line);border-radius:12px;padding:18px;text-align:center;color:var(--mute);font-size:14px}
+.drop.over{border-color:var(--s);color:var(--s)}
+.prog{height:4px;background:var(--soft);border-radius:2px;overflow:hidden}
+.prog span{display:block;height:100%;width:0;background:var(--s);transition:width .3s}
+@media(prefers-reduced-motion:reduce){.prog span{transition:none}}
+.filters{display:flex;flex-wrap:wrap;gap:10px;font-size:13px;color:var(--mute);align-items:center}
+.filters label{display:flex;gap:5px;align-items:center}
+@media(max-width:1000px){.an{grid-template-columns:minmax(0,1fr)}.side{position:static;max-height:none}.list{max-height:60vh}}
+@media(max-width:860px){.rv{grid-template-columns:minmax(0,1fr)}.rv .in{position:static}.rv .in textarea{min-height:30vh}}
+@media(max-width:600px){.two,.meta{grid-template-columns:minmax(0,1fr)}.status{margin-left:0;width:100%}.top{position:static}.side{top:0}}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Scientific Style <small>Williams · Gopen &amp; Swan</small></h1>
+  <div class="seg" role="group" aria-label="모드">
+    <button id="m-revise" aria-pressed="true">교정 (Revise)</button>
+    <button id="m-annotate" aria-pressed="false">어노테이션 (Annotate)</button>
+  </div>
+  <div class="status"><span class="dot" id="dot"></span><span id="be">LLM 연결 확인 중…</span></div>
+  <details class="set" id="settings">
+    <summary>설정</summary>
+    <div class="setbox">
+      <label>진단 언어
+        <select id="o-lang"><option value="ko">한국어 (용어는 English)</option><option value="en">English</option></select>
+      </label>
+      <label class="row"><input type="checkbox" id="o-korean" checked> 한국어 화자 저자 패턴 참고 (korean-authors.md)</label>
+      <label>대상 저널 (journal-guidance.md)
+        <select id="o-journal">
+          <option value="">지정 안 함</option>
+          <option>Nature / Nature family</option><option>ACS (e.g. Chem. Mater., ACS Nano)</option>
+          <option>RSC</option><option>AIP (e.g. Appl. Phys. Lett., J. Appl. Phys.)</option><option>Wiley (e.g. Adv. Mater.)</option>
+        </select>
+      </label>
+      <label>저자 의도 메모 (선택)
+        <input type="text" id="o-note" placeholder="예: 이 단락의 핵심은 rutile 상 형성">
+      </label>
+      <p class="note" id="be-detail"></p>
+    </div>
+  </details>
+</header>
+
+<main>
+  <!-- REVISE -->
+  <section id="v-revise" class="rv">
+    <div class="in">
+      <label for="rv-text" class="note">교정할 영어 단락 (빈 줄로 단락 구분, 단락마다 따로 진단)</label>
+      <textarea id="rv-text" spellcheck="false"></textarea>
+      <div class="bar">
+        <button class="btn" id="rv-go">교정하기</button>
+        <button class="ghost" id="rv-stop" disabled>중지</button>
+        <button class="ghost" id="rv-example">예시 단락</button>
+        <span class="note" id="rv-msg"></span>
+      </div>
+      <p class="note">숫자, 인용, 화학식, hedge 강도는 바꾸지 않도록 지시하고, 결과마다 preserve check를 자동으로 돌립니다. 숫자·인용·화학식이 달라지면 한 번 자동으로 되돌리기를 요청합니다.</p>
+    </div>
+    <div id="rv-out"></div>
+  </section>
+
+  <!-- ANNOTATE -->
+  <section id="v-annotate" class="an hidden">
+    <div>
+      <details id="an-in" class="inbox" open>
+      <summary>원고 넣기 · 바꾸기 (파일 또는 붙여넣기)</summary>
+      <div id="an-input" style="margin-top:10px">
+        <div class="drop" id="drop">
+          논문 파일을 끌어다 놓거나 <button class="ghost" id="an-pick">파일 선택</button>
+          <input type="file" id="an-file" class="hidden" accept=".txt,.md,.tex,.docx,.pdf">
+          <div class="note" style="margin-top:6px" id="drop-note">.txt .md .tex .docx<span id="pdf-ok"></span> · 또는 아래에 본문 붙여넣기</div>
+        </div>
+        <textarea id="an-text" style="margin-top:10px;min-height:22vh" placeholder="본문을 붙여넣기 (제목은 한 줄, 단락은 빈 줄로 구분)" spellcheck="false"></textarea>
+        <div class="bar" style="margin-top:10px">
+          <button class="btn" id="an-go">어노테이션 시작</button>
+          <button class="ghost" id="an-stop" disabled>중지</button>
+          <button class="ghost" id="an-example">예시 원고</button>
+          <span class="note" id="an-msg"></span>
+        </div>
+      </div>
+      </details>
+      <div class="prog" style="margin:10px 0"><span id="an-prog"></span></div>
+      <p class="sample hidden" id="an-sample">아래는 예시 원고와 예시 결과입니다 (가상의 Al-doped TiO2 원고). 자신의 원고를 넣으면 바뀝니다.</p>
+      <article class="doc" id="doc"></article>
+    </div>
+    <aside class="side">
+      <div class="card" style="margin:0;padding:14px 16px">
+        <h2>원칙별 표시 수 <span class="note" id="tally-total"></span></h2>
+        <div class="tally" id="tally"></div>
+        <div class="filters" style="margin-top:10px">
+          <label><input type="checkbox" id="f-high" checked> high</label>
+          <label><input type="checkbox" id="f-medium" checked> medium</label>
+          <label><input type="checkbox" id="f-low" checked> low</label>
+          <label><input type="checkbox" id="f-rule"> 규칙 기반</label>
+          <label><input type="checkbox" id="f-points" checked> 단락 요점</label>
+        </div>
+        <div class="bar" style="margin-top:10px">
+          <button class="ghost" id="ex-md">Markdown 복사</button>
+          <button class="ghost" id="ex-json">JSON 복사</button>
+          <span class="note" id="ex-msg"></span>
+        </div>
+      </div>
+      <div class="list" id="list"></div>
+    </aside>
+  </section>
+</main>
+
+<script id="bundle" type="application/json">__SKILL_BUNDLE__</script>
+<script id="demo" type="application/json">__DEMO__</script>
+<script src="core.js"></script>
+<script>
+{
+const C = window.SSCore;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fam = (p) => (p === "C" ? "C" : p === "G" ? "G" : p === "R" ? "R" : p[0]);
+const chip = (p) => `<span class="chip fam-${fam(p)}" title="${esc((C.PRINCIPLES[p] || {}).name || "")} · ${esc((C.PRINCIPLES[p] || {}).ko || "")}">${esc(p === "C" ? "Concision" : p)}</span>`;
+const store = { get(k, d) { try { const v = localStorage.getItem("ss:" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("ss:" + k, JSON.stringify(v)); } catch (e) {} } };
+
+let BUNDLE = null, DEMO = null;
+try { BUNDLE = JSON.parse($("bundle").textContent); } catch (e) {}
+try { DEMO = JSON.parse($("demo").textContent); } catch (e) {}
+
+// ---------------- settings ----------------
+const opts = () => ({ lang: $("o-lang").value, korean: $("o-korean").checked, journal: $("o-journal").value, note: $("o-note").value.trim() });
+for (const id of ["o-lang", "o-korean", "o-journal", "o-note"]) {
+  const el = $(id), v = store.get(id, null);
+  if (v != null) { if (el.type === "checkbox") el.checked = v; else el.value = v; }
+  el.addEventListener("change", () => store.set(id, el.type === "checkbox" ? el.checked : el.value));
+}
+
+// ---------------- backend ----------------
+let backend = { kind: "none" };
+function showBackend() {
+  const ok = backend.kind !== "none";
+  $("dot").classList.toggle("on", ok);
+  $("be").textContent = backend.kind === "server" ? `${backend.info.backend} · ${backend.info.model}`
+    : backend.kind === "claude" ? "Claude (claude.ai)" : "LLM 연결 없음 (예시만 보기)";
+  $("be-detail").textContent = backend.kind === "server"
+    ? "서버를 통해 LLM을 부릅니다. 백엔드는 server.py의 --backend / --base-url / --model 로 바꿉니다 (OpenAI-compatible, Anthropic, mock)."
+    : backend.kind === "claude" ? "claude.ai 안에서 Claude를 부릅니다. 첫 실행 때 허용을 묻습니다. 사내 LLM은 webapp/server.py로 실행하세요."
+    : "LLM이 연결되지 않았습니다. webapp/server.py로 실행하거나 claude.ai 아티팩트로 여세요.";
+  $("pdf-ok").textContent = backend.kind === "server" ? " .pdf" : "";
+}
+async function initBackend() {
+  const b = BUNDLE && BUNDLE.backend;
+  if (b && b.kind === "server") { backend = { kind: "server", info: b }; showBackend(); return; }
+  showBackend();
+  if (window.claude && typeof window.claude.use === "function") {
+    try {
+      const s = await window.claude.use("sample");
+      if (s) { backend = { kind: "claude", sample: s }; showBackend(); }
+    } catch (e) {}
+  }
+}
+async function complete(prompt, maxTokens, signal) {
+  if (backend.kind === "server") {
+    const r = await fetch("api/complete", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, max_tokens: maxTokens }), signal });
+    const j = await r.json().catch(() => ({ error: "server returned " + r.status }));
+    if (!r.ok) throw new Error(j.error || "server error " + r.status);
+    return j.text;
+  }
+  if (backend.kind === "claude") {
+    try { return (await backend.sample(prompt, { modelTier: "complex", signal })).text; }
+    catch (e) { throw new Error(e && e.code === "rate_limited" ? "요청 한도에 걸렸습니다. 잠시 뒤 다시 시도하세요." : (e && (e.message || e.code)) || String(e)); }
+  }
+  throw new Error("LLM이 연결되지 않았습니다 (설정 참고).");
+}
+async function askJSON(prompt, maxTokens, signal) {
+  let last;
+  for (let k = 0; k < 2; k++) {
+    const t = await complete(k ? prompt + "\n\nReturn ONLY the JSON object, no prose, no code fence." : prompt, maxTokens, signal);
+    try { return C.parseJSON(t); } catch (e) { last = e; }
+  }
+  throw new Error("LLM 응답을 JSON으로 읽지 못했습니다: " + last.message);
+}
+async function pool(items, n, fn) {
+  let i = 0;
+  const run = async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, run));
+}
+
+// ---------------- mode ----------------
+function setMode(m) {
+  $("m-revise").setAttribute("aria-pressed", m === "revise");
+  $("m-annotate").setAttribute("aria-pressed", m === "annotate");
+  $("v-revise").classList.toggle("hidden", m !== "revise");
+  $("v-annotate").classList.toggle("hidden", m !== "annotate");
+  store.set("mode", m);
+  if (location.hash !== "#" + m) history.replaceState(null, "", "#" + m);
+}
+$("m-revise").onclick = () => setMode("revise");
+$("m-annotate").onclick = () => setMode("annotate");
+window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h === "revise" || h === "annotate") setMode(h); });
+
+// ================= REVISE =================
+let rvAbort = null;
+function renderRevise(items) {
+  $("rv-out").innerHTML = items.map((it, i) => reviseCard(it, i, items.length)).join("");
+  $("rv-out").querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => {
+    const card = b.closest(".card"), t = b.dataset.tab;
+    card.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-selected", x === b));
+    card.querySelectorAll("[data-pane]").forEach((x) => x.classList.toggle("hidden", x.dataset.pane !== t));
+  });
+  $("rv-out").querySelectorAll("[data-copy]").forEach((b) => b.onclick = async () => {
+    const it = items[+b.dataset.copy];
+    try { await navigator.clipboard.writeText(it.data.revision); b.textContent = "복사됨"; } catch (e) { b.textContent = "복사 실패: 직접 선택하세요"; }
+  });
+}
+function markFindings(text, findings) {
+  const spans = [];
+  findings.forEach((f, k) => { const loc = C.locateQuote(text, f.quote); if (loc) spans.push({ ...loc, id: k, p: C.normPrinciple(f.principle) }); });
+  return C.segments(text, spans).map((s) => {
+    if (!s.ids.length) return esc(s.text);
+    const f = spans.find((x) => x.id === s.ids[0]);
+    return `<mark class="fam-${fam(f.p)}">${esc(s.text)}</mark>`;
+  }).join("") + "";
+}
+function reviseCard(it, i, n) {
+  const head = n > 1 ? `단락 ${i + 1}` : "단락";
+  if (it.state === "wait") return `<div class="card"><h2>${head}</h2><p class="note">${esc(it.msg || "대기 중…")}</p><p class="prose" style="color:var(--mute)">${esc(it.text)}</p></div>`;
+  if (it.state === "error") return `<div class="card"><h2>${head}</h2><p class="err">${esc(it.msg)}</p><p class="prose">${esc(it.text)}</p></div>`;
+  const d = it.data, chk = it.check;
+  const findings = (d.findings || []).map((f) => ({ ...f, principle: C.normPrinciple(f.principle) }));
+  const diff = C.diffWords(it.text, d.revision || "").map((o) => o.type === "eq" ? esc(o.text) : o.type === "del" ? `<del>${esc(o.text)}</del>` : `<ins>${esc(o.text)}</ins>`).join("");
+  const rows = Object.entries(chk.differences).flatMap(([k, list]) => list.map((r) => ({ k, ...r })));
+  const kname = { numbers: "숫자", citations: "인용", formulas_ids: "화학식/ID", hedges: "hedge" };
+  const pres = !chk.changed
+    ? `<div class="pres ok">✓ Preservation check: 숫자, 인용, 화학식/ID, hedge 단어 모두 그대로입니다.</div>`
+    : `<div class="pres ${chk.hard ? "bad" : "rev"}"><b>${chk.hard ? "✗ 내용이 바뀌었을 수 있습니다" : "확인 필요 (대개 정상)"}</b>${it.repaired ? " · 자동 되돌리기 1회 후 결과" : ""}
+       <ul>${rows.map((r) => `<li><span class="${r.level === "hard" ? "h" : "r"}">${kname[r.k]}</span> ${esc(r.item)}: 원문 ${r.before}회 → 수정본 ${r.after}회</li>`).join("")}</ul>
+       ${d.hedge_notes && d.hedge_notes !== "none" ? `<div class="note" style="margin-top:6px">LLM 설명: ${esc(d.hedge_notes)}</div>` : ""}</div>`;
+  const list = (a) => (a && a.length ? `<ul>${a.map((x) => `<li>${typeof x === "string" ? esc(x) : chip(C.normPrinciple(x.principle)) + " " + esc(x.what || x.change || "")}</li>`).join("")}</ul>` : `<p class="note">없음</p>`);
+  const smap = (d.sentence_map || []).map((r) => `<tr><td class="num">${esc(r.n)}</td><td>${esc(r.topic)}</td><td>${esc(r.old_new)}</td><td>${esc(r.verb)} ${r.action_in_verb === false ? "<span class=note>(빈 동사)</span>" : ""}</td><td class="num">${esc(r.subject_words ?? "")}</td><td>${esc(r.stress)}</td></tr>`).join("");
+  return `<div class="card">
+    ${it.sample ? `<p class="sample">예시 결과 (TiO2 예시 단락, 저장소의 examples/tio2_report.md를 이 형식으로 옮긴 것)</p>` : ""}
+    <h2>${head} · 요점 (as I read it)</h2><p class="point">${esc(d.point)}</p>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="diff" aria-selected="true">Before/After diff</button>
+      <button role="tab" data-tab="side" aria-selected="false">나란히</button>
+      <button role="tab" data-tab="rev" aria-selected="false">수정본</button>
+    </div>
+    <div data-pane="diff" class="prose">${diff}</div>
+    <div data-pane="side" class="two hidden"><div><h3>원문 (진단 위치 표시)</h3><div class="prose">${markFindings(it.text, findings)}</div></div><div><h3>수정본</h3><div class="prose">${esc(d.revision)}</div></div></div>
+    <div data-pane="rev" class="hidden"><div class="prose">${esc(d.revision)}</div></div>
+    <div class="bar" style="margin-top:8px"><button class="ghost" data-copy="${i}">수정본 복사</button></div>
+    ${pres}
+    <h2 style="margin-top:14px">진단 (Findings)</h2>
+    <ol class="find">${findings.map((f) => `<li>${chip(f.principle)} <q>${esc(f.quote)}</q> ${esc(f.problem)}</li>`).join("")}</ol>
+    <div class="meta">
+      <div><h4>무엇을 바꿨나</h4>${list(d.changes)}</div>
+      <div><h4>Caveats (저자가 판단할 것)</h4>${list(d.caveats)}</div>
+      ${d.grammar && d.grammar.length ? `<div><h4>문법 (스타일과 별개)</h4>${list(d.grammar)}</div>` : ""}
+    </div>
+    ${smap ? `<details><summary>Sentence map</summary><div class="scroll"><table><thead><tr><th>#</th><th>topic</th><th>old/new</th><th>verb</th><th>subject words</th><th>stress</th></tr></thead><tbody>${smap}</tbody></table></div></details>` : ""}
+  </div>`;
+}
+async function runRevise() {
+  const raw = $("rv-text").value.trim();
+  if (!raw) { $("rv-msg").textContent = "단락을 넣어 주세요."; return; }
+  store.set("rv-text", $("rv-text").value);
+  const paras = raw.split(/\n\s*\n/).map((s) => s.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean);
+  const items = paras.map((t) => ({ text: t, state: "wait" }));
+  renderRevise(items);
+  rvAbort = new AbortController();
+  $("rv-go").disabled = true; $("rv-stop").disabled = false;
+  let done = 0;
+  $("rv-msg").textContent = `0 / ${items.length}`;
+  const o = opts();
+  await pool(items, 3, async (it) => {
+    try {
+      it.msg = "진단과 교정 중…"; renderRevise(items);
+      const d = await askJSON(C.correctPrompt(BUNDLE, it.text, o), 6000, rvAbort.signal);
+      if (typeof d.revision !== "string") throw new Error("응답에 revision이 없습니다.");
+      let chk = C.preserveCheck(it.text, d.revision);
+      if (chk.hard) {
+        it.msg = "숫자·인용·화학식 변화 감지, 되돌리기 요청 중…"; renderRevise(items);
+        const r = await askJSON(C.repairPrompt(BUNDLE, it.text, d.revision, chk), 3000, rvAbort.signal);
+        if (typeof r.revision === "string") { d.revision = r.revision; if (r.hedge_notes) d.hedge_notes = r.hedge_notes; it.repaired = true; }
+        chk = C.preserveCheck(it.text, d.revision);
+      }
+      Object.assign(it, { state: "done", data: d, check: chk });
+    } catch (e) {
+      Object.assign(it, { state: "error", msg: e.name === "AbortError" ? "중지했습니다." : "실패: " + e.message });
+    }
+    $("rv-msg").textContent = `${++done} / ${items.length}`;
+    renderRevise(items);
+  });
+  $("rv-go").disabled = false; $("rv-stop").disabled = true;
+}
+$("rv-go").onclick = runRevise;
+$("rv-stop").onclick = () => rvAbort && rvAbort.abort();
+$("rv-text").addEventListener("input", () => store.set("rv-text", $("rv-text").value));
+$("rv-example").onclick = () => { $("rv-text").value = DEMO ? DEMO.revise.text : ""; showReviseDemo(); };
+function showReviseDemo() {
+  if (!DEMO) return;
+  const it = { text: DEMO.revise.text, state: "done", data: DEMO.revise.result, sample: true };
+  it.check = C.preserveCheck(it.text, it.data.revision);
+  renderRevise([it]);
+}
+
+// ================= ANNOTATE =================
+let AN = { blocks: [], anns: [], points: {}, active: null, sample: false, title: "" };
+const on = new Set(Object.keys(C.PRINCIPLES).concat("R"));
+let anAbort = null;
+
+function loadDoc(text, isSample) {
+  AN = { blocks: C.splitDocument(text), anns: [], points: {}, active: null, sample: !!isSample };
+  let k = 0;
+  for (const b of AN.blocks) if (b.kind === "para")
+    for (const m of C.ruleMarks(b.text)) AN.anns.push({ ...m, id: "r" + k++, pid: b.id, principle: m.principle, quote: b.text.slice(m.start, m.end), rule: true });
+  $("an-sample").classList.toggle("hidden", !isSample);
+}
+function addLLM(pid, list) {
+  const b = AN.blocks.find((x) => x.id === pid);
+  if (!b) return;
+  let from = 0;
+  for (const a of list || []) {
+    const loc = C.locateQuote(b.text, a.quote, from);
+    AN.anns.push({ id: "a" + AN.anns.length, pid, quote: a.quote, principle: C.normPrinciple(a.principle),
+      severity: ["high", "medium", "low"].includes(a.severity) ? a.severity : "medium",
+      comment: a.comment || "", hint: a.hint || "", start: loc ? loc.start : -1, end: loc ? loc.end : -1, lost: !loc });
+  }
+}
+function visible(a) {
+  if (a.rule) return $("f-rule").checked && on.has("R") && on.has(a.principle);
+  return $("f-" + a.severity).checked && on.has(a.principle);
+}
+function renderDoc() {
+  const vis = AN.anns.filter(visible);
+  const num = new Map();
+  const ordered = [];
+  for (const b of AN.blocks) if (b.kind === "para")
+    for (const a of vis.filter((x) => x.pid === b.id).sort((x, y) => x.start - y.start)) { num.set(a.id, ordered.length + 1); ordered.push(a); }
+  $("doc").innerHTML = AN.blocks.map((b) => {
+    if (b.kind === "heading") return `<h3>${esc(b.text)}</h3>`;
+    if (b.kind === "skip") return `<p class="skip">${esc(b.text)}</p>`;
+    const spans = vis.filter((a) => a.pid === b.id && a.start >= 0);
+    const segs = C.segments(b.text, spans);
+    const html = segs.map((s) => {
+      if (!s.ids.length) return esc(s.text);
+      const as = s.ids.map((id) => spans.find((x) => x.id === id));
+      const rank = { high: 0, medium: 1, low: 2 };
+      const top = as.slice().sort((x, y) => (x.rule - y.rule) || rank[x.severity] - rank[y.severity])[0];
+      const f = top.rule ? "R" : fam(top.principle);
+      return `<mark class="fam-${f} sev-${top.severity}" data-ids="${as.map((a) => a.id).join(" ")}">${esc(s.text)}</mark>`;
+    }).join("");
+    const pt = AN.points[b.id];
+    return `<div class="para" id="para-${b.id}">${$("f-points").checked && pt ? `<p class="pt"><span>요점</span><i>${esc(pt)}</i><button data-fix="${b.id}">이 단락 교정 →</button></p>`
+      : `<p class="pt" style="justify-content:flex-end"><button data-fix="${b.id}">이 단락 교정 →</button></p>`}<p class="ptxt">${html}</p></div>`;
+  }).join("") || `<p class="note">원고를 넣으면 여기에 표시됩니다.</p>`;
+  // number superscripts on the last segment of each annotation
+  const lastSeg = new Map();
+  $("doc").querySelectorAll("mark").forEach((m) => m.dataset.ids.split(" ").forEach((id) => lastSeg.set(id, m)));
+  for (const [id, m] of lastSeg) { const s = document.createElement("sup"); s.textContent = num.get(id) || ""; m.appendChild(s); }
+  $("doc").querySelectorAll("mark").forEach((m) => m.onclick = () => select(m.dataset.ids.split(" ").pop(), "doc"));
+  $("doc").querySelectorAll("[data-fix]").forEach((b) => b.onclick = () => {
+    const blk = AN.blocks.find((x) => x.id === b.dataset.fix);
+    $("rv-text").value = blk.text; setMode("revise"); window.scrollTo(0, 0); runRevise();
+  });
+  // side list
+  $("list").innerHTML = ordered.concat(vis.filter((a) => a.lost)).map((a) => {
+    const f = a.rule ? "R" : fam(a.principle);
+    return `<div class="ann fam-${f}" data-id="${a.id}"><div>${num.get(a.id) ? `<b>${num.get(a.id)}</b> ` : ""}${chip(a.principle)} ${a.rule ? `<span class="note">규칙</span>` : `<span class="note">${esc(a.severity)}</span>`}</div>
+      <div class="q">“${esc(a.quote)}”</div><div>${esc(a.comment)}</div>${a.hint ? `<div class="hint">→ ${esc(a.hint)}</div>` : ""}${a.lost ? `<div class="lost">원문에서 이 인용을 찾지 못해 표시하지 않았습니다.</div>` : ""}</div>`;
+  }).join("") || `<p class="note">${AN.blocks.length ? "표시할 항목이 없습니다 (필터 확인)." : ""}</p>`;
+  $("list").querySelectorAll(".ann").forEach((c) => c.onclick = () => select(c.dataset.id, "list"));
+  renderTally();
+}
+function select(id, from) {
+  document.querySelectorAll("mark.on,.ann.on").forEach((x) => x.classList.remove("on"));
+  const card = $("list").querySelector(`[data-id="${id}"]`);
+  const marks = Array.from($("doc").querySelectorAll("mark")).filter((m) => m.dataset.ids.split(" ").includes(id));
+  marks.forEach((m) => m.classList.add("on"));
+  if (card) card.classList.add("on");
+  const beh = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  if (from === "doc" && card) card.scrollIntoView({ block: "nearest", behavior: beh });
+  if (from === "list" && marks[0]) marks[0].scrollIntoView({ block: "center", behavior: beh });
+}
+function renderTally() {
+  const llm = AN.anns.filter((a) => !a.rule && $("f-" + a.severity).checked);
+  const rules = AN.anns.filter((a) => a.rule);
+  const keys = Object.keys(C.PRINCIPLES);
+  const counts = keys.map((k) => [k, llm.filter((a) => a.principle === k).length]).filter(([, n]) => n);
+  const max = Math.max(1, ...counts.map(([, n]) => n), $("f-rule").checked ? rules.length : 0);
+  const row = (k, n, label, f) => `<button data-p="${k}" aria-pressed="${on.has(k)}" title="${esc(label)}"><span class="chip fam-${f}">${esc(k === "C" ? "Conc." : k === "R" ? "규칙" : k)}</span><span class="tr fam-${f}"><span style="width:${(100 * n / max).toFixed(1)}%"></span></span><span class="n">${n}</span></button>`;
+  $("tally").innerHTML = counts.map(([k, n]) => row(k, n, C.PRINCIPLES[k].name + " · " + C.PRINCIPLES[k].ko, fam(k))).join("")
+    + ($("f-rule").checked ? row("R", rules.length, "규칙 기반 표시 (LLM 아님)", "R") : "")
+    || `<p class="note">아직 표시가 없습니다.</p>`;
+  $("tally-total").textContent = llm.length ? `· LLM ${llm.length}개` : "";
+  $("tally").querySelectorAll("button").forEach((b) => b.onclick = () => { const k = b.dataset.p; on.has(k) ? on.delete(k) : on.add(k); renderDoc(); });
+}
+for (const id of ["f-high", "f-medium", "f-low", "f-rule", "f-points"]) $(id).onchange = renderDoc;
+
+async function readFile(f) {
+  const ext = f.name.toLowerCase().split(".").pop();
+  if (ext === "pdf" || (ext === "docx" && backend.kind === "server")) {
+    if (backend.kind !== "server") throw new Error("PDF는 server.py로 실행할 때만 읽습니다. 본문을 붙여넣어 주세요.");
+    const r = await fetch("api/extract", { method: "POST", headers: { "X-Filename": encodeURIComponent(f.name).replace(/%2E/g, ".") }, body: f });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    return j.text;
+  }
+  if (ext === "docx") return docxText(await f.arrayBuffer());
+  const t = await f.text();
+  return ext === "tex" ? C.cleanLatex(t) : t;
+}
+// Minimal .docx reader: find word/document.xml in the zip and inflate it with DecompressionStream.
+async function docxText(buf) {
+  const v = new DataView(buf), u8 = new Uint8Array(buf);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= 0; i--) if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("docx 파일을 읽지 못했습니다.");
+  let p = v.getUint32(eocd + 16, true);
+  const n = v.getUint16(eocd + 10, true);
+  for (let k = 0; k < n; k++) {
+    const method = v.getUint16(p + 10, true), csize = v.getUint32(p + 20, true);
+    const nl = v.getUint16(p + 28, true), el = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true);
+    const off = v.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl));
+    if (name === "word/document.xml") {
+      const ln = v.getUint16(off + 26, true), le = v.getUint16(off + 28, true);
+      const data = u8.subarray(off + 30 + ln + le, off + 30 + ln + le + csize);
+      const xml = method === 0 ? new TextDecoder().decode(data)
+        : await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+      const doc = new DOMParser().parseFromString(xml, "application/xml");
+      const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+      return Array.from(doc.getElementsByTagNameNS(W, "p")).map((pp) => Array.from(pp.getElementsByTagNameNS(W, "t")).map((t) => t.textContent).join("")).filter((s) => s.trim()).join("\n\n");
+    }
+    p += 46 + nl + el + cl;
+  }
+  throw new Error("docx 안에 본문(word/document.xml)이 없습니다.");
+}
+async function takeFile(f) {
+  $("an-msg").textContent = "파일 읽는 중…";
+  try { $("an-text").value = await readFile(f); $("an-msg").textContent = `${f.name} 읽음. 확인 후 어노테이션 시작.`; loadDoc($("an-text").value); renderDoc(); }
+  catch (e) { $("an-msg").textContent = ""; $("an-msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+$("an-pick").onclick = () => $("an-file").click();
+$("an-file").onchange = () => $("an-file").files[0] && takeFile($("an-file").files[0]);
+const drop = $("drop");
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) takeFile(f); });
+
+async function runAnnotate() {
+  const text = $("an-text").value.trim();
+  if (!text) { $("an-msg").textContent = "원고를 넣어 주세요."; return; }
+  loadDoc(text);
+  renderDoc();
+  const paras = AN.blocks.filter((b) => b.kind === "para");
+  const batches = C.batchParagraphs(paras, 5000, 6);
+  anAbort = new AbortController();
+  $("an-go").disabled = true; $("an-stop").disabled = false;
+  let done = 0, failed = 0;
+  const prog = () => { $("an-prog").style.width = (100 * done / batches.length) + "%"; $("an-msg").textContent = `단락 ${paras.length}개 · 묶음 ${done}/${batches.length}${failed ? ` · 실패 ${failed}` : ""}`; };
+  prog();
+  const o = opts();
+  await pool(batches, 3, async (batch) => {
+    try {
+      const d = await askJSON(C.annotatePrompt(BUNDLE, batch, o), 8000, anAbort.signal);
+      for (const p of d.paragraphs || []) { if (p.point) AN.points[p.id] = p.point; addLLM(p.id, p.annotations); }
+    } catch (e) { failed++; console.warn(e); if (e.name !== "AbortError") $("ex-msg").textContent = "일부 실패: " + e.message; }
+    done++; prog(); renderDoc();
+  });
+  $("an-go").disabled = false; $("an-stop").disabled = true;
+  if (!failed) $("an-in").open = false;
+}
+$("an-go").onclick = runAnnotate;
+$("an-stop").onclick = () => anAbort && anAbort.abort();
+$("an-example").onclick = () => showAnnotateDemo();
+function showAnnotateDemo() {
+  if (!DEMO) return;
+  $("an-text").value = DEMO.annotate.text;
+  loadDoc(DEMO.annotate.text, true);
+  for (const p of DEMO.annotate.result.paragraphs) { AN.points[p.id] = p.point; addLLM(p.id, p.annotations); }
+  $("an-in").open = false;
+  renderDoc();
+}
+
+function exportMd() {
+  const lines = ["# Style annotations", ""];
+  for (const b of AN.blocks) {
+    if (b.kind === "heading") { lines.push("## " + b.text, ""); continue; }
+    if (b.kind !== "para") continue;
+    const as = AN.anns.filter((a) => a.pid === b.id && visible(a));
+    if (!as.length && !AN.points[b.id]) continue;
+    lines.push(`**${b.id}** ${b.text.slice(0, 80)}…`);
+    if (AN.points[b.id]) lines.push(`- 요점: ${AN.points[b.id]}`);
+    for (const a of as) lines.push(`- [${a.principle}${a.rule ? ", rule" : ", " + a.severity}] "${a.quote}" — ${a.comment}${a.hint ? " → " + a.hint : ""}`);
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+async function copy(text, btn) { try { await navigator.clipboard.writeText(text); $("ex-msg").textContent = "복사됨"; } catch (e) { $("ex-msg").textContent = "복사가 막혀 있습니다."; } }
+$("ex-md").onclick = () => copy(exportMd());
+$("ex-json").onclick = () => copy(JSON.stringify({ points: AN.points, annotations: AN.anns.filter(visible).map(({ id, pid, principle, severity, quote, comment, hint, rule }) => ({ pid, principle, severity: rule ? "rule" : severity, quote, comment, hint })) }, null, 2));
+
+// ---------------- boot ----------------
+if (!BUNDLE) {
+  $("rv-out").innerHTML = `<div class="card"><p class="err">스킬 내용이 페이지에 들어 있지 않습니다. <code>python3 webapp/server.py</code>로 실행하거나 <code>python3 webapp/build_artifact.py</code>로 만든 파일을 여세요.</p></div>`;
+  BUNDLE = { skill: "", korean: "", journal: "" };
+}
+const savedText = store.get("rv-text", "");
+if (savedText) $("rv-text").value = savedText;
+else if (DEMO) { $("rv-text").value = DEMO.revise.text; }
+if (DEMO && (!savedText || savedText.trim() === DEMO.revise.text.trim())) showReviseDemo();
+showAnnotateDemo();
+const h = location.hash.slice(1);
+setMode(h === "annotate" || h === "revise" ? h : store.get("mode", "revise"));
+initBackend();
+}
+</script>
+</body>
+</html>
