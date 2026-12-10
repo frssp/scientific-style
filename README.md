@@ -16,7 +16,8 @@ skills/scientific-style/
   scripts/
     preserve_check.py    before/after check for numbers, citations, formulas, hedges (stdlib only)
   examples/              TiO2 before/after paragraph and the full report
-tests/                   pytest tests for preserve_check.py
+webapp/                  browser UI: revise a paragraph, or annotate a whole paper (see webapp/README.md)
+tests/                   pytest tests for preserve_check.py and the web UI
 ```
 
 ## Install
@@ -52,6 +53,16 @@ python3 skills/scientific-style/scripts/preserve_check.py before.txt after.txt -
 ```
 
 A clean result does not prove the meaning is preserved: the script cannot see a claim reordered into a different meaning, or an observation turned into an interpretation. Read both versions side by side as well.
+
+## Writing UI
+
+`webapp/` holds a browser page with two modes: paste a paragraph to get the diagnosis, a before/after diff and the preservation check; or upload a paper to get inline annotations by principle without rewriting. It runs against any OpenAI-compatible endpoint (for an in-house LLM), the Anthropic API, or Claude inside claude.ai:
+
+```bash
+python3 webapp/server.py --backend openai --base-url http://llm.internal:8000/v1 --model <model>
+```
+
+See [webapp/README.md](webapp/README.md).
 
 ## Status and limits
 
