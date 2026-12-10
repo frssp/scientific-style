@@ -36,6 +36,9 @@ details.set summary{list-style:none;border:1px solid var(--line);border-radius:8
 details.set summary::-webkit-details-marker{display:none}
 .setbox{position:absolute;right:0;top:44px;width:min(360px,92vw);background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:16px;box-shadow:0 12px 32px #0003;display:grid;gap:12px;z-index:9}
 .setbox label{display:grid;gap:4px;font-size:13px;color:var(--mute)}
+.setbox fieldset{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;gap:10px;margin:0}
+.setbox legend{font-size:13px;font-weight:600;padding:0 4px}
+.setbox{max-height:calc(100vh - 90px);overflow:auto}
 .setbox .row{display:flex;gap:8px;align-items:center;color:var(--ink)}
 select,input[type=text],textarea{border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:8px 10px;font-size:15px}
 textarea{width:100%;resize:vertical;font:16px/1.6 "Source Serif 4",Georgia,serif}
@@ -154,6 +157,22 @@ details.inbox>summary{margin:0;font-size:14px;color:var(--ink);font-weight:500;m
       <label>저자 의도 메모 (선택)
         <input type="text" id="o-note" placeholder="예: 이 단락의 핵심은 rutile 상 형성">
       </label>
+      <fieldset class="llm">
+        <legend>사내 LLM (OpenAI-compatible API)</legend>
+        <label class="row"><input type="checkbox" id="o-llm-on"> 이 endpoint로 교정·어노테이션</label>
+        <label>Base URL (…/v1 까지)
+          <input type="text" id="o-llm-base" placeholder="http://llm.internal:8000/v1" spellcheck="false" autocomplete="off">
+        </label>
+        <label>Model
+          <input type="text" id="o-llm-model" list="o-llm-models" placeholder="연결 테스트를 누르면 목록이 채워집니다" spellcheck="false" autocomplete="off">
+          <datalist id="o-llm-models"></datalist>
+        </label>
+        <label>API key (없으면 비워 두기)
+          <input type="password" id="o-llm-key" autocomplete="off">
+        </label>
+        <label class="row"><input type="checkbox" id="o-llm-remember"> key를 이 브라우저에 저장</label>
+        <div class="bar"><button class="ghost" id="o-llm-test" type="button">연결 테스트</button><span class="note" id="o-llm-msg"></span></div>
+      </fieldset>
       <p class="note" id="be-detail"></p>
     </div>
   </details>
@@ -197,6 +216,7 @@ details.inbox>summary{margin:0;font-size:14px;color:var(--ink);font-weight:500;m
       </div>
       </details>
       <div class="prog" style="margin:10px 0"><span id="an-prog"></span></div>
+      <p class="err" id="an-err"></p>
       <p class="sample hidden" id="an-sample">아래는 예시 원고와 예시 결과입니다 (가상의 Al-doped TiO2 원고). 자신의 원고를 넣으면 바뀝니다.</p>
       <article class="doc" id="doc"></article>
     </div>
@@ -241,7 +261,7 @@ try { DEMO = JSON.parse($("demo").textContent); } catch (e) {}
 
 // ---------------- settings ----------------
 const opts = () => ({ lang: $("o-lang").value, korean: $("o-korean").checked, journal: $("o-journal").value, note: $("o-note").value.trim() });
-for (const id of ["o-lang", "o-korean", "o-journal", "o-note"]) {
+for (const id of ["o-lang", "o-korean", "o-journal", "o-note", "o-llm-on", "o-llm-base", "o-llm-model", "o-llm-remember"]) {
   const el = $(id), v = store.get(id, null);
   if (v != null) { if (el.type === "checkbox") el.checked = v; else el.value = v; }
   el.addEventListener("change", () => store.set(id, el.type === "checkbox" ? el.checked : el.value));
@@ -249,7 +269,87 @@ for (const id of ["o-lang", "o-korean", "o-journal", "o-note"]) {
 
 // ---------------- backend ----------------
 let backend = { kind: "none" };
+// In-house OpenAI-compatible endpoint typed into the settings. Through server.py the server makes the
+// call (no CORS, no key in the network tab of other users); opened as a local file the browser calls
+// the endpoint directly, which needs CORS on that endpoint. A claude.ai page cannot reach other hosts.
+const savedKey = store.get("llm-key", "");
+if (savedKey) $("o-llm-key").value = savedKey;
+const saveKey = () => store.set("llm-key", $("o-llm-remember").checked ? $("o-llm-key").value : "");
+$("o-llm-key").addEventListener("change", saveKey);
+$("o-llm-remember").addEventListener("change", saveKey);
+function pageLLM() {
+  const base = $("o-llm-base").value.trim().replace(/\/+$/, ""), model = $("o-llm-model").value.trim();
+  if (!$("o-llm-on").checked || !base) return null;
+  return { base_url: base, model, api_key: $("o-llm-key").value.trim() };
+}
+const llmRoute = () => backend.kind === "server" ? "server" : location.protocol === "file:" ? "direct" : "blocked";
+for (const id of ["o-llm-on", "o-llm-base", "o-llm-model"]) $(id).addEventListener("change", () => showBackend());
+async function llmFetch(path, llm, body, signal) {
+  const route = llmRoute();
+  if (route === "blocked")
+    throw new Error("claude.ai 페이지에서는 사내 주소로 요청을 보낼 수 없습니다 (보안 정책). 사내 LLM은 webapp/server.py로 연 페이지에서 쓰세요.");
+  if (route === "server") {
+    if (!backend.info.allow_page_llm) throw new Error("이 서버는 페이지 설정의 endpoint를 받지 않습니다. 서버를 --allow-page-llm으로 시작하거나 서버 쪽 --base-url을 쓰세요.");
+    let r;
+    try { r = await fetch("api/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, llm }), signal }); }
+    catch (e) { if (e.name === "AbortError") throw e; throw new Error("server.py에 연결하지 못했습니다: " + e.message); }
+    const j = await r.json().catch(() => ({ error: "server returned HTTP " + r.status }));
+    if (!r.ok) throw new Error(j.error || "server error " + r.status);
+    return j;
+  }
+  // direct from a local file
+  const headers = { "Content-Type": "application/json" };
+  if (llm.api_key) headers.Authorization = "Bearer " + llm.api_key;
+  let r;
+  try {
+    r = path === "models" ? await fetch(llm.base_url + "/models", { headers, signal })
+      : await fetch(llm.base_url + "/chat/completions", { method: "POST", headers, signal, body: JSON.stringify({
+          model: llm.model, temperature: 0.2, max_tokens: body.max_tokens, messages: [{ role: "user", content: body.prompt }] }) });
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+    throw new Error(`${llm.base_url}에 연결하지 못했습니다 (${e.message}). 주소가 맞다면 endpoint가 브라우저 요청(CORS)을 막는 것일 수 있습니다: webapp/server.py로 여세요.`);
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`endpoint가 HTTP ${r.status}을 돌려줬습니다: ${JSON.stringify(j).slice(0, 300)}`);
+  if (path === "models") return { models: (j.data || []).map((m) => m.id).sort() };
+  return { text: (((j.choices || [])[0] || {}).message || {}).content || "" };
+}
+$("o-llm-test").onclick = async () => {
+  const llm = pageLLM() || { base_url: $("o-llm-base").value.trim().replace(/\/+$/, ""), model: $("o-llm-model").value.trim(), api_key: $("o-llm-key").value.trim() };
+  const msg = $("o-llm-msg");
+  if (!llm.base_url) { msg.textContent = "Base URL을 넣어 주세요."; return; }
+  msg.textContent = "확인 중…";
+  let listNote = "";
+  try {
+    const m = await llmFetch("models", llm, {});
+    $("o-llm-models").innerHTML = m.models.map((x) => `<option value="${esc(x)}">`).join("");
+    if (!llm.model && m.models.length) { $("o-llm-model").value = m.models[0]; store.set("o-llm-model", m.models[0]); llm.model = m.models[0]; }
+    listNote = `model ${m.models.length}개`;
+  } catch (e) {
+    // Some gateways do not serve /models; a chat call can still work.
+    if (!llm.model) { msg.innerHTML = `<span class="err">${esc(e.message)}</span>`; return; }
+    listNote = "model 목록은 못 받음";
+  }
+  showBackend();
+  if (!llm.model) { msg.textContent = `연결됨 · ${listNote} · model을 골라 주세요`; return; }
+  msg.textContent = `${listNote} · 응답 확인 중…`;
+  try {
+    const t = await llmFetch("complete", llm, { prompt: "Reply with the single word OK.", max_tokens: 256 });
+    msg.textContent = `연결됨 · ${listNote} · ${llm.model} 응답: “${String(t.text).trim().slice(0, 40)}”`;
+  } catch (e) { msg.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
 function showBackend() {
+  const llm = pageLLM();
+  if (llm) {
+    const route = llmRoute();
+    $("dot").classList.toggle("on", route !== "blocked" && !!llm.model);
+    $("be").textContent = `사내 LLM · ${llm.model || "model 미지정"}`;
+    $("be-detail").textContent = route === "server" ? "server.py가 사내 endpoint로 요청을 전달합니다 (CORS 문제 없음, key는 이 브라우저와 서버만 봅니다)."
+      : route === "direct" ? "로컬 파일에서 endpoint를 직접 부릅니다. endpoint가 CORS를 허용해야 합니다. 안 되면 webapp/server.py로 여세요."
+      : "claude.ai 페이지에서는 사내 endpoint로 요청할 수 없습니다. webapp/server.py로 연 페이지에서 쓰세요.";
+    $("pdf-ok").textContent = backend.kind === "server" ? " .pdf" : "";
+    return;
+  }
   const ok = backend.kind !== "none";
   $("dot").classList.toggle("on", ok);
   $("be").textContent = backend.kind === "server" ? `${backend.info.backend} · ${backend.info.model}`
@@ -260,35 +360,79 @@ function showBackend() {
     : "LLM이 연결되지 않았습니다. webapp/server.py로 실행하거나 claude.ai 아티팩트로 여세요.";
   $("pdf-ok").textContent = backend.kind === "server" ? " .pdf" : "";
 }
+// claude.ai: window.claude may appear after this script runs, and use("sample") can take a while
+// to resolve, so look for it at load and again when a request is made.
+let samplePromise = null;
+function getSample() {
+  if (!samplePromise) samplePromise = (async () => {
+    for (let k = 0; k < 50 && !(window.claude && typeof window.claude.use === "function"); k++)
+      await new Promise((r) => setTimeout(r, 200));
+    if (!(window.claude && typeof window.claude.use === "function")) return null;
+    try { return await window.claude.use("sample"); } catch (e) { return null; }
+  })().then((s) => { if (!s) samplePromise = null; return s; });
+  return samplePromise;
+}
 async function initBackend() {
   const b = BUNDLE && BUNDLE.backend;
   if (b && b.kind === "server") { backend = { kind: "server", info: b }; showBackend(); return; }
+  $("be").textContent = "Claude 연결 확인 중…";
+  const s = await getSample();
+  if (s) backend = { kind: "claude", sample: s };
   showBackend();
-  if (window.claude && typeof window.claude.use === "function") {
-    try {
-      const s = await window.claude.use("sample");
-      if (s) { backend = { kind: "claude", sample: s }; showBackend(); }
-    } catch (e) {}
-  }
 }
-async function complete(prompt, maxTokens, signal) {
+function describeError(e) {
+  if (!e) return "알 수 없는 오류";
+  const code = e.code ? `[${e.code}] ` : "";
+  if (e.code === "not_granted") return code + "Claude 호출이 허용되지 않았습니다. 페이지의 허용 요청을 수락했는지 확인하세요.";
+  if (e.code === "rate_limited") return code + "요청 한도에 걸렸습니다. 잠시 뒤 다시 시도하세요.";
+  return code + (e.message || String(e));
+}
+const transient = (e) => e && e.name !== "AbortError" && e.code !== "not_granted" && e.code !== "rate_limited";
+async function complete(prompt, maxTokens, signal, onProgress) {
+  const llm = pageLLM();
+  if (llm) {
+    if (!llm.model) throw new Error("설정에서 사내 LLM의 model을 지정해 주세요 (연결 테스트로 목록을 불러올 수 있습니다).");
+    return (await llmFetch("complete", llm, { prompt, max_tokens: maxTokens }, signal)).text;
+  }
   if (backend.kind === "server") {
-    const r = await fetch("api/complete", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, max_tokens: maxTokens }), signal });
-    const j = await r.json().catch(() => ({ error: "server returned " + r.status }));
+    let r;
+    try {
+      r = await fetch("api/complete", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, max_tokens: maxTokens }), signal });
+    } catch (e) {
+      if (e.name === "AbortError") throw e;
+      throw new Error("server.py에 연결하지 못했습니다 (서버가 꺼졌거나 주소가 다름): " + e.message);
+    }
+    const j = await r.json().catch(() => ({ error: "server returned HTTP " + r.status }));
     if (!r.ok) throw new Error(j.error || "server error " + r.status);
     return j.text;
   }
-  if (backend.kind === "claude") {
-    try { return (await backend.sample(prompt, { modelTier: "complex", signal })).text; }
-    catch (e) { throw new Error(e && e.code === "rate_limited" ? "요청 한도에 걸렸습니다. 잠시 뒤 다시 시도하세요." : (e && (e.message || e.code)) || String(e)); }
+  if (backend.kind !== "claude") {
+    const s = await getSample();
+    if (s) { backend = { kind: "claude", sample: s }; showBackend(); }
   }
-  throw new Error("LLM이 연결되지 않았습니다 (설정 참고).");
+  if (backend.kind === "claude") {
+    let last;
+    for (let k = 0; k < 2; k++) {  // one retry for a dropped connection
+      try {
+        // Streaming keeps a long answer's connection busy and lets the page show progress.
+        const r = await backend.sample(prompt, { modelTier: "complex", signal,
+          onText: ({ text }) => onProgress && onProgress(text ? text.length : 0) });
+        return r.text;
+      } catch (e) {
+        last = e;
+        if (!transient(e) || k) break;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+    throw Object.assign(new Error(describeError(last)), { name: last && last.name });
+  }
+  throw new Error("LLM이 연결되지 않았습니다. claude.ai에서 이 페이지를 열었다면 새로고침하고, 사내 LLM은 webapp/server.py로 실행하세요.");
 }
-async function askJSON(prompt, maxTokens, signal) {
+async function askJSON(prompt, maxTokens, signal, onProgress) {
   let last;
   for (let k = 0; k < 2; k++) {
-    const t = await complete(k ? prompt + "\n\nReturn ONLY the JSON object, no prose, no code fence." : prompt, maxTokens, signal);
+    const t = await complete(k ? prompt + "\n\nReturn ONLY the JSON object, no prose, no code fence." : prompt, maxTokens, signal, onProgress);
     try { return C.parseJSON(t); } catch (e) { last = e; }
   }
   throw new Error("LLM 응답을 JSON으로 읽지 못했습니다: " + last.message);
@@ -386,10 +530,14 @@ async function runRevise() {
   let done = 0;
   $("rv-msg").textContent = `0 / ${items.length}`;
   const o = opts();
-  await pool(items, 3, async (it) => {
+  await pool(items, (backend.kind === "server" || pageLLM()) ? 3 : 1, async (it) => {
     try {
       it.msg = "진단과 교정 중…"; renderRevise(items);
-      const d = await askJSON(C.correctPrompt(BUNDLE, it.text, o), 6000, rvAbort.signal);
+      let shown = 0;
+      const d = await askJSON(C.correctPrompt(BUNDLE, it.text, o), 6000, rvAbort.signal, (n) => {
+        if (n - shown < 200) return;
+        shown = n; it.msg = `진단과 교정 중… (응답 ${n.toLocaleString()}자 받음)`; renderRevise(items);
+      });
       if (typeof d.revision !== "string") throw new Error("응답에 revision이 없습니다.");
       let chk = C.preserveCheck(it.text, d.revision);
       if (chk.hard) {
@@ -567,6 +715,7 @@ async function runAnnotate() {
   if (!text) { $("an-msg").textContent = "원고를 넣어 주세요."; return; }
   loadDoc(text);
   renderDoc();
+  $("an-err").textContent = "";
   const paras = AN.blocks.filter((b) => b.kind === "para");
   const batches = C.batchParagraphs(paras, 5000, 6);
   anAbort = new AbortController();
@@ -575,11 +724,11 @@ async function runAnnotate() {
   const prog = () => { $("an-prog").style.width = (100 * done / batches.length) + "%"; $("an-msg").textContent = `단락 ${paras.length}개 · 묶음 ${done}/${batches.length}${failed ? ` · 실패 ${failed}` : ""}`; };
   prog();
   const o = opts();
-  await pool(batches, 3, async (batch) => {
+  await pool(batches, (backend.kind === "server" || pageLLM()) ? 3 : 2, async (batch) => {
     try {
       const d = await askJSON(C.annotatePrompt(BUNDLE, batch, o), 8000, anAbort.signal);
       for (const p of d.paragraphs || []) { if (p.point) AN.points[p.id] = p.point; addLLM(p.id, p.annotations); }
-    } catch (e) { failed++; console.warn(e); if (e.name !== "AbortError") $("ex-msg").textContent = "일부 실패: " + e.message; }
+    } catch (e) { failed++; console.warn(e); if (e.name !== "AbortError") $("an-err").textContent = "실패한 묶음이 있습니다: " + e.message; }
     done++; prog(); renderDoc();
   });
   $("an-go").disabled = false; $("an-stop").disabled = true;

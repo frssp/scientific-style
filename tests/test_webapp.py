@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.request
 import zipfile
 from http.server import ThreadingHTTPServer
@@ -116,3 +117,49 @@ def test_pdf_lines_rejoined():
             "A new paragraph starts here and runs to the full column width of the page.\n")
     out = server.pdf_to_paragraphs(text)
     assert "electrodes" in out and out.count("\n\n") == 1
+
+
+@pytest.fixture()
+def fake_openai():
+    """A stand-in OpenAI-compatible endpoint: /models and /chat/completions."""
+    from http.server import BaseHTTPRequestHandler
+
+    class H(BaseHTTPRequestHandler):
+        def _json(self, obj, code=200):
+            d = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(d)))
+            self.end_headers()
+            self.wfile.write(d)
+
+        def do_GET(self):
+            self._json({"data": [{"id": "inhouse-8b"}]})
+
+        def do_POST(self):
+            req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self._json({"choices": [{"message": {"content": "model=" + req["model"]}}]})
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}/v1"
+    srv.shutdown()
+
+
+def test_page_llm_settings_route_through_server(live, fake_openai):
+    server.Handler.allow_page_llm = True
+    llm = {"base_url": fake_openai, "model": "inhouse-8b", "api_key": "k"}
+    assert post(live + "/api/models", json.dumps({"llm": llm}).encode())["models"] == ["inhouse-8b"]
+    r = post(live + "/api/complete", json.dumps({"prompt": "x", "llm": llm}).encode())
+    assert r["text"] == "model=inhouse-8b"
+
+
+def test_page_llm_refused_when_not_allowed(live, fake_openai):
+    server.Handler.allow_page_llm = False
+    body = json.dumps({"prompt": "x", "llm": {"base_url": fake_openai, "model": "m"}}).encode()
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(live + "/api/complete", body)
+    assert e.value.code == 400

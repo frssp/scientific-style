@@ -25,6 +25,7 @@ import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -63,22 +64,58 @@ class BackendError(Exception):
     pass
 
 
+# urllib follows HTTP(S)_PROXY from the environment. On a company network that often sends
+# requests for an in-house LLM to the outbound proxy, which refuses them; --no-proxy turns it off.
+OPENER = urllib.request.build_opener()
+
+
+def proxy_for(url):
+    proxies = urllib.request.getproxies()
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if OPENER_PROXY_OFF:
+        return None
+    if urllib.request.proxy_bypass(host):
+        return None
+    return proxies.get(urllib.parse.urlsplit(url).scheme)
+
+
+OPENER_PROXY_OFF = False
+
+
 def _post_json(url, payload, headers, timeout):
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
                                  headers={"Content-Type": "application/json", **headers}, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with OPENER.open(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "replace")[:800]
         raise BackendError(f"LLM endpoint returned HTTP {e.code}: {body}")
-    except (urllib.error.URLError, TimeoutError) as e:
-        raise BackendError(f"cannot reach LLM endpoint {url}: {e}")
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        px = proxy_for(url)
+        hint = (f" The request went through the proxy {px}; if the endpoint is on the internal network, "
+                "restart with --no-proxy or add its host to NO_PROXY.") if px else ""
+        raise BackendError(f"cannot reach LLM endpoint {url}: {getattr(e, 'reason', e)}.{hint}")
 
 
 class OpenAIBackend:
     """Any server that speaks POST {base_url}/chat/completions."""
     name = "openai"
+
+    def models(self):
+        req = urllib.request.Request(self.base_url + "/models",
+                                     headers={"Authorization": f"Bearer {self.api_key}"} if self.api_key else {})
+        try:
+            with OPENER.open(req, timeout=30) as r:
+                data = json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raise BackendError(f"LLM endpoint returned HTTP {e.code} for /models: "
+                               f"{e.read().decode('utf-8', 'replace')[:400]}")
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            px = proxy_for(self.base_url)
+            hint = f" (sent through proxy {px}; try --no-proxy)" if px else ""
+            raise BackendError(f"cannot reach {self.base_url}/models: {getattr(e, 'reason', e)}{hint}")
+        return sorted(m.get("id", "") for m in data.get("data", []) if isinstance(m, dict))
 
     def __init__(self, base_url, model, api_key, timeout, json_mode):
         self.base_url, self.model, self.api_key = base_url.rstrip("/"), model, api_key
@@ -234,6 +271,9 @@ def pdf_to_paragraphs(text):
 class Handler(BaseHTTPRequestHandler):
     backend = None
     page = None
+    allow_page_llm = False
+    timeout = 300.0
+    json_mode = False
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
@@ -257,14 +297,29 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path in ("/", "/index.html"):
-            page = Handler.page or render_page(self.info())
+            page = Handler.page or render_page(backend_info())
             return self._send(200, page, "text/html; charset=utf-8")
         if self.path == "/api/config":
             return self._send(200, self.info())
         self._send(404, {"error": "not found"})
 
     def info(self):
-        return {"kind": "server", "backend": self.backend.name, "model": getattr(self.backend, "model", "")}
+        return backend_info()
+
+    def page_backend(self, req, need_model=True):
+        """The endpoint typed into the page's settings, if this server allows that."""
+        llm = req.get("llm")
+        if not llm:
+            return self.backend
+        if not Handler.allow_page_llm:
+            raise ValueError("this server does not take an LLM endpoint from the page; "
+                             "start it with --allow-page-llm, or set --base-url/--model on the server")
+        base, model = (llm.get("base_url") or "").strip(), (llm.get("model") or "").strip()
+        if not re.match(r"^https?://", base):
+            raise ValueError("the base URL in the page settings must start with http:// or https://")
+        if need_model and not model:
+            raise ValueError("choose a model in the page settings")
+        return OpenAIBackend(base, model, (llm.get("api_key") or "").strip(), Handler.timeout, Handler.json_mode)
 
     def do_POST(self):
         try:
@@ -274,8 +329,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not prompt:
                     return self._send(400, {"error": "missing prompt"})
                 max_tokens = max(256, min(int(req.get("max_tokens") or 4096), 16000))
-                text = self.backend.complete(prompt, max_tokens)
+                text = self.page_backend(req).complete(prompt, max_tokens)
                 return self._send(200, {"text": text})
+            if self.path == "/api/models":
+                req = json.loads(self._body() or b"{}")
+                be = self.page_backend(req, need_model=False)
+                if not isinstance(be, OpenAIBackend):
+                    return self._send(200, {"models": [getattr(be, "model", "")]})
+                return self._send(200, {"models": be.models()})
             if self.path == "/api/extract":
                 name = self.headers.get("X-Filename") or "upload.txt"
                 return self._send(200, {"text": extract_text(name, self._body())})
@@ -286,6 +347,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": str(e)})
         except Exception as e:  # keep the server up; report to the page
             self._send(500, {"error": f"{type(e).__name__}: {e}"})
+
+
+def backend_info():
+    b = Handler.backend
+    return {"kind": "server", "backend": b.name, "model": getattr(b, "model", ""),
+            "allow_page_llm": Handler.allow_page_llm}
 
 
 def make_backend(args):
@@ -316,15 +383,29 @@ def main(argv=None):
     p.add_argument("--timeout", type=float, default=300.0, help="seconds per LLM call")
     p.add_argument("--json-mode", action="store_true",
                    help="send response_format=json_object (only if your endpoint supports it)")
+    p.add_argument("--allow-page-llm", action="store_true",
+                   help="let the page's settings choose the OpenAI-compatible endpoint, model and key "
+                        "(on by default when serving 127.0.0.1 only)")
+    p.add_argument("--no-proxy", action="store_true",
+                   help="ignore HTTP(S)_PROXY for LLM calls (for an endpoint on the internal network)")
     p.add_argument("--dev", action="store_true", help="re-read index.html/core.js on every request")
     args = p.parse_args(argv)
+    global OPENER, OPENER_PROXY_OFF
+    if args.no_proxy:
+        OPENER, OPENER_PROXY_OFF = urllib.request.build_opener(urllib.request.ProxyHandler({})), True
     Handler.backend = make_backend(args)
+    Handler.timeout, Handler.json_mode = args.timeout, args.json_mode
+    Handler.allow_page_llm = args.allow_page_llm or args.host in ("127.0.0.1", "localhost", "::1")
     if not args.dev:
-        Handler.page = render_page({"kind": "server", "backend": Handler.backend.name,
-                                    "model": getattr(Handler.backend, "model", "")})
+        Handler.page = render_page(backend_info())
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"scientific-style UI on http://{args.host}:{args.port}  (backend: {Handler.backend.name}, "
           f"model: {getattr(Handler.backend, 'model', '')})", flush=True)
+    base = getattr(Handler.backend, "base_url", None)
+    if base:
+        px = proxy_for(base)
+        print(f"LLM endpoint {base}" + (f" via proxy {px} (use --no-proxy if it is internal)" if px else " (no proxy)"),
+              flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

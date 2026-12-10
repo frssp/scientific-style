@@ -8,6 +8,29 @@ A browser page on top of the scientific-style skill, with two modes.
 
 The prompts include `SKILL.md` and, optionally, `references/korean-authors.md` and `references/journal-guidance.md`, read from the skill directory when the page is built, so the page and the Claude Code skill follow the same rules.
 
+## 사내 OpenAI-compatible API로 쓰기 (빠른 시작)
+
+Python 3.9+만 있으면 됩니다 (추가 패키지 없음, PDF 업로드만 `pip install pypdf`).
+
+```bash
+git clone https://github.com/frssp/scientific-style.git
+cd scientific-style
+python3 webapp/server.py            # http://127.0.0.1:8765 를 브라우저로 엽니다
+```
+
+페이지 오른쪽 위 **설정 → 사내 LLM**에서 Base URL(`http://<사내 주소>/v1`처럼 `/v1`까지), API key를 넣고 **연결 테스트**를 누르면 model 목록을 불러오고 짧은 응답까지 확인합니다. model을 고르고 "이 endpoint로 교정·어노테이션"을 켜면 됩니다. 요청은 server.py가 대신 보내므로 브라우저 CORS 문제가 없고, key는 "저장"을 켜지 않으면 브라우저에 남지 않습니다.
+
+회사 PC에 `HTTP_PROXY`/`HTTPS_PROXY`가 설정되어 있으면 사내 주소 요청까지 proxy로 가서 "cannot reach … via proxy" 오류가 날 수 있습니다. 그때는 `python3 webapp/server.py --no-proxy`로 실행하거나 사내 host를 `NO_PROXY`에 넣으세요.
+
+팀이 함께 쓰는 서버로 띄울 때는 endpoint를 서버에 고정하는 편이 안전합니다 (페이지 설정은 127.0.0.1로 띄울 때만 기본 허용, 그 외에는 `--allow-page-llm`):
+
+```bash
+SS_API_KEY=... python3 webapp/server.py --host 0.0.0.0 --backend openai \
+    --base-url http://llm.internal:8000/v1 --model <model> --no-proxy
+```
+
+claude.ai에 올린 페이지는 보안 정책상 사내 주소로 요청을 보낼 수 없어서 Claude만 씁니다. `build_artifact.py`로 만든 HTML 파일을 PC에서 직접 열면 브라우저가 endpoint를 바로 부르는데, 이 경우 endpoint가 CORS를 허용해야 합니다.
+
 ## Run it
 
 With an in-house or any OpenAI-compatible endpoint (vLLM, Ollama, LiteLLM, OpenAI):
